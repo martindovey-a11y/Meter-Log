@@ -175,8 +175,9 @@ function chart(s,u){
       g+=`<path fill="var(--series)" d="M${cx-bw/2} ${H-B}v${-(h-r)}q0 ${-r} ${r} ${-r}h${bw-2*r}q${r} 0 ${r} ${r}v${h-r}z"/>`})}
   else{g+=`<polyline fill="none" stroke="var(--series)" stroke-width="2" points="${pts.map((p,i)=>x(p,i)+','+y(p.value)).join(' ')}"/>`;
     if(pts.length<=40)pts.forEach((p,i)=>g+=`<circle cx="${x(p,i)}" cy="${y(p.value)}" r="4" fill="var(--series)" stroke="var(--card)" stroke-width="2"/>`)}
-  g+=`<text x="${L}" y="${H-6}">${day(t0)}</text>`;
-  if(pts.length>1)g+=`<text x="${W-R}" y="${H-6}" text-anchor="end">${day(t1)}</text>`;
+  const yr=new Date(t0).getFullYear()!==new Date(t1).getFullYear();
+  g+=`<text x="${L}" y="${H-6}">${day(t0,yr)}</text>`;
+  if(pts.length>1)g+=`<text x="${W-R}" y="${H-6}" text-anchor="end">${day(t1,yr)}</text>`;
   g+='<line id="cross" y1="'+T+'" y2="'+(H-B)+'" stroke="var(--muted)" visibility="hidden"/>';
   box.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${daily?'Use per day':'Readings'} chart">${g}</svg>`;
   const svg=box.firstChild,show=e=>{
