@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' https://api.anthropic.com">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Meter Log">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.json">
+<title>Meter Log</title>
+<style>
+:root{--bg:#f4f4f1;--card:#fcfcfb;--ink:#0b0b0b;--muted:#6b6a66;--line:#e1e0d9;--accent:#c2501f;--series:#eb6834;--bad:#b3261e}
+:root.water{--accent:#1f66b8;--series:#2a78d6}
+@media(prefers-color-scheme:dark){:root{--bg:#111110;--card:#1a1a19;--ink:#fff;--muted:#a5a49c;--line:#33322f;--accent:#b84d22;--series:#d95926;--bad:#f2766d}:root.water{--accent:#2a6fc0;--series:#3987e5}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,system-ui,sans-serif;padding:env(safe-area-inset-top) 14px calc(30px + env(safe-area-inset-bottom));max-width:560px;margin:auto}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px 0}
+h1{font-size:22px;margin:0}
+button,.btn{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:12px;padding:12px;cursor:pointer;text-align:center}
+.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;margin-bottom:10px}
+.seg button{padding:9px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stats b{display:block;font-size:24px}
+small,.muted{color:var(--muted);font-size:13px}
+.actions{display:grid;gap:8px;margin-bottom:12px}
+.actions div{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:10px 4px;border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left}
+th{font-size:13px;color:var(--muted);font-weight:500}
+tbody tr{cursor:pointer}
+.bad{color:var(--bad)}
+svg{width:100%;height:auto;display:block;touch-action:pan-y}
+svg text{fill:var(--muted);font-size:11px}
+#tip{min-height:20px;text-align:center}
+dialog{border:0;border-radius:16px;background:var(--card);color:var(--ink);width:min(94vw,520px);max-height:90vh;padding:16px}
+dialog::backdrop{background:#0009}
+label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+input,select{font:inherit;width:100%;padding:11px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+#value{font-size:28px;font-variant-numeric:tabular-nums}
+dialog img{width:100%;max-height:38vh;object-fit:contain;border-radius:10px;background:#000}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+</style>
+</head>
+<body>
+<header><h1>Meter Log</h1><button id="openSettings">Settings</button></header>
+
+<div class="seg" id="meters">
+  <button data-meter="elec">Electricity</button><button data-meter="water">Water</button>
+</div>
+
+<div class="actions">
+  <label class="btn primary" for="camera" style="margin:0;color:#fff;font-size:17px">Photograph meter</label>
+  <div><label class="btn" for="library" style="margin:0;color:var(--ink);font-size:16px">From photos</label><button id="manual">Type it in</button></div>
+  <input type="file" id="camera" accept="image/*" capture="environment" hidden>
+  <input type="file" id="library" accept="image/*" hidden>
+</div>
+
+<div class="card stats">
+  <div><small id="latestLabel">Latest reading</small><b id="latest">–</b><small id="latestDate"></small></div>
+  <div><small>Average use per day</small><b id="avg">–</b><small id="avgNote"></small></div>
+</div>
+
+<div class="card">
+  <div class="seg" id="views"><button data-view="reading">Reading</button><button data-view="daily">Use per day</button></div>
+  <div id="chart"></div>
+  <div id="tip" class="muted"></div>
+</div>
+
+<div class="card">
+  <table><thead><tr><th>Date</th><th id="thReading">Reading</th><th>Used</th></tr></thead><tbody id="rows"></tbody></table>
+  <p class="muted" id="empty">No readings yet. Photograph your meter to start.</p>
+</div>
+
+<dialog id="entry">
+  <h2 id="entryTitle" style="margin:0 0 10px;font-size:18px"></h2>
+  <img id="photo" alt="Meter photo">
+  <p id="status" class="muted" role="status"></p>
+  <label for="value" id="valueLabel">Reading</label>
+  <input id="value" inputmode="decimal" autocomplete="off">
+  <div id="topupWrap"><label for="topup">Units loaded since the previous reading (kWh)</label><input id="topup" inputmode="decimal" placeholder="0"></div>
+  <label for="when">Date and time</label>
+  <input id="when" type="datetime-local">
+  <p id="warn" class="bad"></p>
+  <div class="row"><button id="cancel">Cancel</button><button class="primary" id="save">Save</button></div>
+  <div class="row" id="existing"><button id="sharePhoto">Share photo</button><button id="del" class="bad">Delete</button></div>
+</dialog>
+
+<dialog id="settings">
+  <h2 style="margin:0;font-size:18px">Settings</h2>
+  <label for="mode">Electricity meter type</label>
+  <select id="mode"><option value="up">Ordinary (reading goes up)</option><option value="prepaid">Prepaid (balance goes down)</option></select>
+  <label for="key">Anthropic API key (for reading photos)</label>
+  <input id="key" type="password" autocomplete="off" placeholder="Stored on this phone only">
+  <label for="model">Reading model</label>
+  <select id="model"><option value="claude-sonnet-5-6">Sonnet 5.6 (default)</option><option value="claude-haiku-5-5">Haiku 5.5 (cheaper)</option></select>
+  <div class="row"><button id="csv">Export CSV</button><button id="backup">Back up all</button></div>
+  <label class="btn" for="restore" style="display:block;color:var(--ink);font-size:16px">Restore from backup</label>
+  <input type="file" id="restore" accept=".json,application/json" hidden>
+  <p class="muted" id="setMsg"></p>
+  <div class="row"><span></span><button class="primary" id="closeSettings">Done</button></div>
+</dialog>
+
+<script>
+const $=id=>document.getElementById(id);
+const pref=(k,d)=>localStorage.getItem('meterlog.'+k)??d;
+const setPref=(k,v)=>localStorage.setItem('meterlog.'+k,v);
+let meter=pref('meter','elec'),view=pref('view','reading'),all=[],draft=null,job=0;
+
+/* storage: IndexedDB holds readings and photos */
+const dbp=new Promise((ok,no)=>{const r=indexedDB.open('meterlog',1);
+  r.onupgradeneeded=()=>r.result.createObjectStore('readings',{keyPath:'id'});
+  r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+async function tx(mode,fn){const db=await dbp;return new Promise((ok,no)=>{
+  const t=db.transaction('readings',mode),req=fn(t.objectStore('readings'));
+  t.oncomplete=()=>ok(req&&req.result);t.onerror=t.onabort=()=>no(t.error)})}
+
+const unit=m=>m==='elec'?'kWh':'kL';
+const prepaid=m=>m==='elec'&&pref('mode','up')==='prepaid';
+const fmt=(n,d=3)=>n.toLocaleString('en-ZA',{maximumFractionDigits:d});
+const day=(t,y)=>new Date(t).toLocaleDateString('en-ZA',y?{day:'numeric',month:'short',year:'2-digit'}:{day:'numeric',month:'short'});
+const num=s=>{const t=String(s).replace(/\s/g,'').replace(',','.');return /^\d+(\.\d+)?$/.test(t)?Number(t):NaN};
+const localISO=t=>new Date(t-new Date(t).getTimezoneOffset()*60000).toISOString().slice(0,16);
+
+/* rows for one meter, oldest first, with usage since the previous reading */
+function series(m){
+  return all.filter(r=>r.meter===m).sort((a,b)=>a.ts-b.ts).map((r,i,a)=>{
+    const p=a[i-1];if(!p)return{...r,used:null,per:null};
+    const used=Math.round((prepaid(m)?p.value+(r.topup||0)-r.value:r.value-p.value)*1000)/1000;
+    const days=(r.ts-p.ts)/864e5;
+    return{...r,used,days,per:used>=0&&days>=0.5?used/days:null};
+  });
+}
+
+function render(){
+  document.documentElement.classList.toggle('water',meter==='water');
+  for(const b of $('meters').children)b.setAttribute('aria-pressed',b.dataset.meter===meter);
+  for(const b of $('views').children)b.setAttribute('aria-pressed',b.dataset.view===view);
+  const s=series(meter),last=s[s.length-1],u=unit(meter);
+  $('latestLabel').textContent=prepaid(meter)?'Units remaining':'Latest reading';
+  $('thReading').textContent='Reading ('+u+')';
+  $('latest').textContent=last?fmt(last.value):'–';
+  $('latestDate').textContent=last?day(last.ts,true):'';
+  const ok=s.filter(r=>r.per!==null),d=ok.reduce((a,r)=>a+r.days,0);
+  $('avg').textContent=d?fmt(ok.reduce((a,r)=>a+r.used,0)/d,2):'–';
+  $('avgNote').textContent=d?u+' over '+fmt(d,0)+' days':'needs two readings';
+  $('empty').hidden=s.length>0;
+  $('rows').replaceChildren(...[...s].reverse().map(r=>{
+    const tr=document.createElement('tr');tr.tabIndex=0;
+    const cells=[day(r.ts,true),fmt(r.value),r.used===null?'':r.used<0?'check':fmt(r.used)];
+    cells.forEach((c,i)=>{const td=document.createElement('td');td.textContent=c;if(i===2&&r.used<0)td.className='bad';tr.append(td)});
+    tr.onclick=()=>openEntry(r);tr.onkeydown=e=>{if(e.key==='Enter')openEntry(r)};
+    return tr}));
+  chart(s,u);
+}
+
+function chart(s,u){
+  const daily=view==='daily',pts=daily?s.filter(r=>r.per!==null):s;
+  const box=$('chart');$('tip').textContent='';
+  if(pts.length<(daily?1:2)){box.innerHTML='<p class="muted">The chart appears once you have two readings.</p>';return}
+  const W=340,H=200,L=50,R=10,T=10,B=24,vals=pts.map(p=>daily?p.per:p.value);
+  let lo=daily?0:Math.min(...vals),hi=Math.max(...vals);
+  if(hi===lo)hi=lo+1;
+  if(!daily){const pad=(hi-lo)*.08;lo=Math.max(0,lo-pad);hi+=pad}
+  const t0=pts[0].ts,t1=pts[pts.length-1].ts,slot=(W-L-R)/pts.length;
+  const x=(p,i)=>daily?L+slot*(i+.5):L+4+(t1===t0?0:(p.ts-t0)/(t1-t0))*(W-L-R-8);
+  const y=v=>T+(1-(v-lo)/(hi-lo))*(H-T-B);
+  const dp=hi-lo<5?2:hi-lo<50?1:0;
+  let g='';
+  for(let i=0;i<=3;i++){const v=lo+(hi-lo)*i/3;
+    g+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L-6}" y="${y(v)+4}" text-anchor="end">${fmt(v,dp)}</text>`}
+  if(daily){const bw=Math.max(2,Math.min(24,slot-2));
+    pts.forEach((p,i)=>{const cx=x(p,i),top=y(p.per),h=H-B-top,r=Math.min(4,h,bw/2);
+      g+=`<path fill="var(--series)" d="M${cx-bw/2} ${H-B}v${-(h-r)}q0 ${-r} ${r} ${-r}h${bw-2*r}q${r} 0 ${r} ${r}v${h-r}z"/>`})}
+  else{g+=`<polyline fill="none" stroke="var(--series)" stroke-width="2" points="${pts.map((p,i)=>x(p,i)+','+y(p.value)).join(' ')}"/>`;
+    if(pts.length<=40)pts.forEach((p,i)=>g+=`<circle cx="${x(p,i)}" cy="${y(p.value)}" r="4" fill="var(--series)" stroke="var(--card)" stroke-width="2"/>`)}
+  g+=`<text x="${L}" y="${H-6}">${day(t0)}</text>`;
+  if(pts.length>1)g+=`<text x="${W-R}" y="${H-6}" text-anchor="end">${day(t1)}</text>`;
+  g+='<line id="cross" y1="'+T+'" y2="'+(H-B)+'" stroke="var(--muted)" visibility="hidden"/>';
+  box.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${daily?'Use per day':'Readings'} chart">${g}</svg>`;
+  const svg=box.firstChild,show=e=>{
+    const r=svg.getBoundingClientRect(),px=(e.clientX-r.left)/r.width*W;
+    let best=0;pts.forEach((p,i)=>{if(Math.abs(x(p,i)-px)<Math.abs(x(pts[best],best)-px))best=i});
+    const p=pts[best],c=svg.querySelector('#cross');
+    c.setAttribute('x1',x(p,best));c.setAttribute('x2',x(p,best));c.setAttribute('visibility','visible');
+    $('tip').textContent=day(p.ts,true)+': '+(daily?fmt(p.per,2)+' '+u+' per day':fmt(p.value)+' '+u)};
+  svg.onpointerdown=svg.onpointermove=show;
+}
+
+/* photo handling and reading */
+async function shrink(file){
+  const url=URL.createObjectURL(file),img=new Image();img.src=url;
+  try{await img.decode()}finally{URL.revokeObjectURL(url)}
+  const k=Math.min(1,1600/Math.max(img.width,img.height)),c=document.createElement('canvas');
+  c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
+  c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+  return new Promise((ok,no)=>c.toBlob(b=>b?ok(b):no(new Error('resize failed')),'image/jpeg',.85));
+}
+const dataURL=b=>new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok(f.result);f.onerror=()=>no(f.error);f.readAsDataURL(b)});
+
+async function readMeter(blob,m){
+  const what=m==='water'
+    ?'a water meter. Report kilolitres: black digits are whole kL; red digits or small red dials are fractions of a kL (include them after a decimal point).'
+    :prepaid(m)?'a prepaid electricity keypad or display. Report the remaining kWh units shown.'
+    :'an electricity meter. Report the cumulative kWh register, including a decimal digit if one is clearly shown.';
+  const res=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
+    headers:{'content-type':'application/json','x-api-key':pref('key',''),'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+    body:JSON.stringify({model:pref('model','claude-sonnet-5-6'),max_tokens:4000,messages:[{role:'user',content:[
+      {type:'image',source:{type:'base64',media_type:'image/jpeg',data:(await dataURL(blob)).split(',')[1]}},
+      {type:'text',text:'This is a photo of '+what+' Ignore serial numbers, model numbers and labels. Do not guess digits you cannot see. Reply with JSON only: {"reading": "digits with optional decimal point, or null", "confidence": "high"|"medium"|"low", "note": "short, only if something is unclear"}'}]}]})});
+  if(!res.ok)throw new Error(res.status===401?'API key was not accepted':res.status===429?'rate or spend limit reached':'service error '+res.status);
+  const body=await res.json();
+  const text=body.content.filter(c=>c.type==='text').map(c=>c.text).join('');
+  return JSON.parse(text.slice(text.indexOf('{'),text.lastIndexOf('}')+1));
+}
+
+async function fromFile(e){
+  const file=e.target.files[0];e.target.value='';if(!file)return;
+  const fromLibrary=e.target.id==='library',m=meter;
+  let blob;try{blob=await shrink(file)}catch{alert('That image could not be opened.');return}
+  const ts=fromLibrary&&file.lastModified<Date.now()?file.lastModified:Date.now();
+  openEntry({meter:m,ts,photo:blob},true);
+  const mine=job;
+  if(!pref('key','')){$('status').textContent='Add an API key in Settings to read photos. For now, type the reading.';return}
+  $('status').textContent='Reading the meter…';
+  try{
+    const r=await readMeter(blob,m);if(mine!==job)return;
+    const v=num(r.reading??'');
+    if(Number.isNaN(v)){$('status').textContent='Could not read it. Type the reading or retake the photo. '+(r.note||'');return}
+    if(!$('value').value){$('value').value=String(r.reading).replace(/\s/g,'');check()}
+    $('status').textContent='Check this against the photo before saving. Confidence: '+r.confidence+'. '+(r.note||'');
+  }catch(err){if(mine===job)$('status').textContent='Could not read the photo ('+(err.message||'no connection')+'). Type the reading.'}
+}
+
+/* entry dialog, used for new and saved readings */
+function openEntry(r,isNew){
+  job++;draft={...r};
+  if(draft.url)delete draft.url;
+  $('entryTitle').textContent=(r.id?'Edit ':'New ')+(r.meter==='elec'?'electricity':'water')+' reading';
+  const img=$('photo');if(img.src)URL.revokeObjectURL(img.src);
+  if(r.photo){img.src=URL.createObjectURL(r.photo);img.hidden=false}else{img.removeAttribute('src');img.hidden=true}
+  $('valueLabel').textContent=(prepaid(r.meter)?'Units remaining':'Reading')+' ('+unit(r.meter)+')';
+  $('value').value=r.value??'';$('topup').value=r.topup||'';$('when').value=localISO(r.ts);
+  $('topupWrap').hidden=!prepaid(r.meter);
+  $('status').textContent='';$('existing').hidden=!r.id;$('sharePhoto').hidden=!r.photo;
+  $('save').disabled=false;check();$('entry').showModal();
+}
+function check(){
+  const v=num($('value').value),ts=new Date($('when').value).getTime();
+  const p=series(draft.meter).filter(r=>r.id!==draft.id&&r.ts<ts).pop();
+  let w='';
+  if(p&&!Number.isNaN(v)){
+    const used=prepaid(draft.meter)?p.value+(num($('topup').value)||0)-v:v-p.value;
+    if(used<0)w=prepaid(draft.meter)?'Balance is higher than last time. Did you load units?':'Lower than the previous reading ('+fmt(p.value)+'). Check the digits.';
+  }
+  $('warn').textContent=w;
+}
+['value','topup','when'].forEach(i=>$(i).addEventListener('input',check));
+
+$('save').onclick=async()=>{
+  const v=num($('value').value),ts=new Date($('when').value).getTime(),t=$('topup').value.trim(),topup=t?num(t):0;
+  if(Number.isNaN(v)||Number.isNaN(ts)||Number.isNaN(topup)){$('warn').textContent='Enter the reading (digits only) and a date.';return}
+  $('save').disabled=true;
+  const rec={id:draft.id||Date.now().toString(36)+Math.random().toString(36).slice(2,8),meter:draft.meter,ts,value:v,topup:prepaid(draft.meter)?topup:(draft.topup||0),photo:draft.photo||null};
+  try{await tx('readwrite',s=>s.put(rec))}catch{$('warn').textContent='Could not save. The phone may be out of space.';$('save').disabled=false;return}
+  navigator.storage?.persist?.();
+  $('entry').close();await load();
+};
+$('cancel').onclick=()=>$('entry').close();
+$('entry').onclose=()=>job++;
+$('del').onclick=async()=>{if(!confirm('Delete this reading and its photo?'))return;await tx('readwrite',s=>s.delete(draft.id));$('entry').close();await load()};
+
+/* share or download a file */
+async function give(name,type,text){
+  const f=new File([text],name,{type});
+  if(navigator.canShare?.({files:[f]})){try{await navigator.share({files:[f]})}catch(e){if(e.name!=='AbortError')$('setMsg').textContent='Sharing failed.'}return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+}
+$('sharePhoto').onclick=()=>give('meter-'+draft.meter+'-'+localISO(draft.ts).slice(0,10)+'.jpg','image/jpeg',draft.photo);
+$('csv').onclick=()=>{
+  const lines=['meter,date,reading,unit,units_loaded,used'];
+  for(const m of['elec','water'])for(const r of series(m))lines.push([m==='elec'?'electricity':'water',localISO(r.ts).replace('T',' '),r.value,unit(m),r.topup||'',r.used??''].join(','));
+  give('meter-readings.csv','text/csv',lines.join('\n'));
+};
+$('backup').onclick=async()=>{
+  $('setMsg').textContent='Preparing backup…';
+  const out=[];for(const r of all)out.push({...r,photo:r.photo?await dataURL(r.photo):null});
+  $('setMsg').textContent='Backup ready.';
+  const name='meterlog-backup-'+localISO(Date.now()).slice(0,10)+'.json',json=JSON.stringify({app:'meterlog',version:1,readings:out});
+  /* a second tap keeps iOS happy: sharing must follow a tap directly */
+  const b=document.createElement('button');b.textContent='Save backup file';b.onclick=()=>give(name,'application/json',json);
+  $('setMsg').replaceChildren(b);
+};
+function fromDataURL(u){const[h,d]=u.split(','),b=atob(d),a=new Uint8Array(b.length);for(let i=0;i<b.length;i++)a[i]=b.charCodeAt(i);return new Blob([a],{type:h.slice(5,h.indexOf(';'))})}
+$('restore').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{
+    const d=JSON.parse(await f.text());if(d.app!=='meterlog')throw 0;
+    const recs=d.readings.map(r=>{if(!r.id||!['elec','water'].includes(r.meter)||!Number.isFinite(r.ts)||!Number.isFinite(r.value))throw 0;
+      return{id:String(r.id),meter:r.meter,ts:r.ts,value:r.value,topup:Number(r.topup)||0,photo:r.photo?fromDataURL(r.photo):null}});
+    await tx('readwrite',s=>{recs.forEach(r=>s.put(r))});await load();
+    $('setMsg').textContent='Restored '+recs.length+' readings.';
+  }catch{$('setMsg').textContent='That is not a Meter Log backup file.'}
+};
+
+$('meters').onclick=e=>{if(e.target.dataset.meter){meter=e.target.dataset.meter;setPref('meter',meter);render()}};
+$('views').onclick=e=>{if(e.target.dataset.view){view=e.target.dataset.view;setPref('view',view);render()}};
+$('camera').onchange=$('library').onchange=fromFile;
+$('manual').onclick=()=>openEntry({meter,ts:Date.now()});
+$('openSettings').onclick=()=>{$('mode').value=pref('mode','up');$('key').value=pref('key','');$('model').value=pref('model','claude-sonnet-5-6');$('setMsg').textContent='';$('settings').showModal()};
+$('closeSettings').onclick=()=>$('settings').close();
+$('settings').onclose=render;
+$('mode').onchange=e=>setPref('mode',e.target.value);
+$('model').onchange=e=>setPref('model',e.target.value);
+$('key').oninput=e=>setPref('key',e.target.value.trim());
+
+async function load(){all=await tx('readonly',s=>s.getAll());render()}
+load();
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
