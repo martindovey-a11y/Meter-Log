@@ -83,7 +83,6 @@ dialog img{width:100%;max-height:38vh;object-fit:contain;border-radius:10px;back
   <p id="status" class="muted" role="status"></p>
   <label for="value" id="valueLabel">Reading</label>
   <input id="value" inputmode="decimal" autocomplete="off">
-  <div id="topupWrap"><label for="topup">Units loaded since the previous reading (kWh)</label><input id="topup" inputmode="decimal" placeholder="0"></div>
   <label for="when">Date and time</label>
   <input id="when" type="datetime-local">
   <p id="warn" class="bad"></p>
@@ -93,8 +92,6 @@ dialog img{width:100%;max-height:38vh;object-fit:contain;border-radius:10px;back
 
 <dialog id="settings">
   <h2 style="margin:0;font-size:18px">Settings</h2>
-  <label for="mode">Electricity meter type</label>
-  <select id="mode"><option value="up">Ordinary (reading goes up)</option><option value="prepaid">Prepaid (balance goes down)</option></select>
   <div class="row"><button id="csv">Export CSV</button><button id="backup">Back up all</button></div>
   <label class="btn" for="restore" style="display:block;color:var(--ink);font-size:16px">Restore from backup</label>
   <input type="file" id="restore" accept=".json,application/json" hidden>
@@ -117,7 +114,6 @@ async function tx(mode,fn){const db=await dbp;return new Promise((ok,no)=>{
   t.oncomplete=()=>ok(req&&req.result);t.onerror=t.onabort=()=>no(t.error)})}
 
 const unit=m=>m==='elec'?'kWh':'kL';
-const prepaid=m=>m==='elec'&&pref('mode','up')==='prepaid';
 const fmt=(n,d=3)=>n.toLocaleString('en-ZA',{maximumFractionDigits:d});
 const day=(t,y)=>new Date(t).toLocaleDateString('en-ZA',y?{day:'numeric',month:'short',year:'2-digit'}:{day:'numeric',month:'short'});
 const num=s=>{const t=String(s).replace(/\s/g,'').replace(',','.');return /^\d+(\.\d+)?$/.test(t)?Number(t):NaN};
@@ -127,7 +123,7 @@ const localISO=t=>new Date(t-new Date(t).getTimezoneOffset()*60000).toISOString(
 function series(m){
   return all.filter(r=>r.meter===m).sort((a,b)=>a.ts-b.ts).map((r,i,a)=>{
     const p=a[i-1];if(!p)return{...r,used:null,per:null};
-    const used=Math.round((prepaid(m)?p.value+(r.topup||0)-r.value:r.value-p.value)*1000)/1000;
+    const used=Math.round((r.value-p.value)*1000)/1000;
     const days=(r.ts-p.ts)/864e5;
     return{...r,used,days,per:used>=0&&days>=0.5?used/days:null};
   });
@@ -157,7 +153,6 @@ function render(){
   for(const b of $('meters').children)b.setAttribute('aria-pressed',b.dataset.meter===meter);
   for(const b of $('views').children)b.setAttribute('aria-pressed',b.dataset.view===view);
   const s=series(meter),last=s[s.length-1],u=unit(meter);
-  $('latestLabel').textContent=prepaid(meter)?'Units remaining':'Latest reading';
   $('thReading').textContent='Reading ('+u+')';
   $('latest').textContent=last?fmt(last.value):'–';
   $('latestDate').textContent=last?day(last.ts,true):'';
@@ -232,9 +227,8 @@ function openEntry(r){
   $('entryTitle').textContent=(r.id?'Edit ':'New ')+(r.meter==='elec'?'electricity':'water')+' reading';
   const img=$('photo');if(img.src)URL.revokeObjectURL(img.src);
   if(r.photo){img.src=URL.createObjectURL(r.photo);img.hidden=false}else{img.removeAttribute('src');img.hidden=true}
-  $('valueLabel').textContent=(prepaid(r.meter)?'Units remaining':'Reading')+' ('+unit(r.meter)+')';
-  $('value').value=r.value??'';$('topup').value=r.topup||'';$('when').value=localISO(r.ts);
-  $('topupWrap').hidden=!prepaid(r.meter);
+  $('valueLabel').textContent='Reading ('+unit(r.meter)+')';
+  $('value').value=r.value??'';$('when').value=localISO(r.ts);
   $('status').textContent='';$('existing').hidden=!r.id;$('sharePhoto').hidden=!r.photo;
   $('save').disabled=false;check();$('entry').showModal();
 }
@@ -242,19 +236,16 @@ function check(){
   const v=num($('value').value),ts=new Date($('when').value).getTime();
   const p=series(draft.meter).filter(r=>r.id!==draft.id&&r.ts<ts).pop();
   let w='';
-  if(p&&!Number.isNaN(v)){
-    const used=prepaid(draft.meter)?p.value+(num($('topup').value)||0)-v:v-p.value;
-    if(used<0)w=prepaid(draft.meter)?'Balance is higher than last time. Did you load units?':'Lower than the previous reading ('+fmt(p.value)+'). Check the digits.';
-  }
+  if(p&&!Number.isNaN(v)&&v<p.value)w='Lower than the previous reading ('+fmt(p.value)+'). Check the digits.';
   $('warn').textContent=w;
 }
-['value','topup','when'].forEach(i=>$(i).addEventListener('input',check));
+['value','when'].forEach(i=>$(i).addEventListener('input',check));
 
 $('save').onclick=async()=>{
-  const v=num($('value').value),ts=new Date($('when').value).getTime(),t=$('topup').value.trim(),topup=t?num(t):0;
-  if(Number.isNaN(v)||Number.isNaN(ts)||Number.isNaN(topup)){$('warn').textContent='Enter the reading (digits only) and a date.';return}
+  const v=num($('value').value),ts=new Date($('when').value).getTime();
+  if(Number.isNaN(v)||Number.isNaN(ts)){$('warn').textContent='Enter the reading (digits only) and a date.';return}
   $('save').disabled=true;
-  const rec={id:draft.id||Date.now().toString(36)+Math.random().toString(36).slice(2,8),meter:draft.meter,ts,value:v,topup:prepaid(draft.meter)?topup:(draft.topup||0),photo:draft.photo||null};
+  const rec={id:draft.id||Date.now().toString(36)+Math.random().toString(36).slice(2,8),meter:draft.meter,ts,value:v,photo:draft.photo||null};
   try{await tx('readwrite',s=>s.put(rec))}catch{$('warn').textContent='Could not save. The phone may be out of space.';$('save').disabled=false;return}
   navigator.storage?.persist?.();
   $('entry').close();await load();
@@ -270,8 +261,8 @@ async function give(name,type,text){
 }
 $('sharePhoto').onclick=()=>give('meter-'+draft.meter+'-'+localISO(draft.ts).slice(0,10)+'.jpg','image/jpeg',draft.photo);
 $('csv').onclick=()=>{
-  const lines=['meter,date,reading,unit,units_loaded,used'];
-  for(const m of['elec','water'])for(const r of series(m))lines.push([m==='elec'?'electricity':'water',localISO(r.ts).replace('T',' '),r.value,unit(m),r.topup||'',r.used??''].join(','));
+  const lines=['meter,date,reading,unit,used'];
+  for(const m of['elec','water'])for(const r of series(m))lines.push([m==='elec'?'electricity':'water',localISO(r.ts).replace('T',' '),r.value,unit(m),r.used??''].join(','));
   give('meter-readings.csv','text/csv',lines.join('\n'));
 };
 $('backup').onclick=async()=>{
@@ -289,7 +280,7 @@ $('restore').onchange=async e=>{
   try{
     const d=JSON.parse(await f.text());if(d.app!=='meterlog')throw 0;
     const recs=d.readings.map(r=>{if(!r.id||!['elec','water'].includes(r.meter)||!Number.isFinite(r.ts)||!Number.isFinite(r.value))throw 0;
-      return{id:String(r.id),meter:r.meter,ts:r.ts,value:r.value,topup:Number(r.topup)||0,photo:r.photo?fromDataURL(r.photo):null}});
+      return{id:String(r.id),meter:r.meter,ts:r.ts,value:r.value,photo:r.photo?fromDataURL(r.photo):null}});
     await tx('readwrite',s=>{recs.forEach(r=>s.put(r))});await load();
     $('setMsg').textContent='Restored '+recs.length+' readings.';
   }catch{$('setMsg').textContent='That is not a Meter Log backup file.'}
@@ -299,13 +290,12 @@ $('meters').onclick=e=>{if(e.target.dataset.meter){meter=e.target.dataset.meter;
 $('views').onclick=e=>{if(e.target.dataset.view){view=e.target.dataset.view;setPref('view',view);render()}};
 $('camera').onchange=$('library').onchange=fromFile;
 $('manual').onclick=()=>openEntry({meter,ts:Date.now()});
-$('openSettings').onclick=()=>{$('mode').value=pref('mode','up');$('setMsg').textContent='';$('settings').showModal()};
+$('openSettings').onclick=()=>{$('setMsg').textContent='';$('settings').showModal()};
 $('closeSettings').onclick=()=>$('settings').close();
 $('settings').onclose=render;
-$('mode').onchange=e=>setPref('mode',e.target.value);
 
 async function load(){all=await tx('readonly',s=>s.getAll());render()}
-localStorage.removeItem('meterlog.key');localStorage.removeItem('meterlog.model');
+localStorage.removeItem('meterlog.mode');localStorage.removeItem('meterlog.key');localStorage.removeItem('meterlog.model');
 load();
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
 </script>
