@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' https://api.anthropic.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Meter Log">
 <link rel="apple-touch-icon" href="icon-180.png">
@@ -95,10 +95,6 @@ dialog img{width:100%;max-height:38vh;object-fit:contain;border-radius:10px;back
   <h2 style="margin:0;font-size:18px">Settings</h2>
   <label for="mode">Electricity meter type</label>
   <select id="mode"><option value="up">Ordinary (reading goes up)</option><option value="prepaid">Prepaid (balance goes down)</option></select>
-  <label for="key">Anthropic API key (for reading photos)</label>
-  <input id="key" type="password" autocomplete="off" placeholder="Stored on this phone only">
-  <label for="model">Reading model</label>
-  <select id="model"><option value="claude-sonnet-5-6">Sonnet 5.6 (default)</option><option value="claude-haiku-5-5">Haiku 5.5 (cheaper)</option></select>
   <div class="row"><button id="csv">Export CSV</button><button id="backup">Back up all</button></div>
   <label class="btn" for="restore" style="display:block;color:var(--ink);font-size:16px">Restore from backup</label>
   <input type="file" id="restore" accept=".json,application/json" hidden>
@@ -110,7 +106,7 @@ dialog img{width:100%;max-height:38vh;object-fit:contain;border-radius:10px;back
 const $=id=>document.getElementById(id);
 const pref=(k,d)=>localStorage.getItem('meterlog.'+k)??d;
 const setPref=(k,v)=>localStorage.setItem('meterlog.'+k,v);
-let meter=pref('meter','elec'),view=pref('view','reading'),all=[],draft=null,job=0;
+let meter=pref('meter','elec'),view=pref('view','reading'),all=[],draft=null;
 
 /* storage: IndexedDB holds readings and photos */
 const dbp=new Promise((ok,no)=>{const r=indexedDB.open('meterlog',1);
@@ -192,7 +188,7 @@ function chart(s,u){
   svg.onpointerdown=svg.onpointermove=show;
 }
 
-/* photo handling and reading */
+/* photo handling */
 async function shrink(file){
   const url=URL.createObjectURL(file),img=new Image();img.src=url;
   try{await img.decode()}finally{URL.revokeObjectURL(url)}
@@ -203,44 +199,18 @@ async function shrink(file){
 }
 const dataURL=b=>new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok(f.result);f.onerror=()=>no(f.error);f.readAsDataURL(b)});
 
-async function readMeter(blob,m){
-  const what=m==='water'
-    ?'a water meter. Report kilolitres: black digits are whole kL; red digits or small red dials are fractions of a kL (include them after a decimal point).'
-    :prepaid(m)?'a prepaid electricity keypad or display. Report the remaining kWh units shown.'
-    :'an electricity meter. Report the cumulative kWh register, including a decimal digit if one is clearly shown.';
-  const res=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
-    headers:{'content-type':'application/json','x-api-key':pref('key',''),'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-    body:JSON.stringify({model:pref('model','claude-sonnet-5-6'),max_tokens:4000,messages:[{role:'user',content:[
-      {type:'image',source:{type:'base64',media_type:'image/jpeg',data:(await dataURL(blob)).split(',')[1]}},
-      {type:'text',text:'This is a photo of '+what+' Ignore serial numbers, model numbers and labels. Do not guess digits you cannot see. Reply with JSON only: {"reading": "digits with optional decimal point, or null", "confidence": "high"|"medium"|"low", "note": "short, only if something is unclear"}'}]}]})});
-  if(!res.ok)throw new Error(res.status===401?'API key was not accepted':res.status===429?'rate or spend limit reached':'service error '+res.status);
-  const body=await res.json();
-  const text=body.content.filter(c=>c.type==='text').map(c=>c.text).join('');
-  return JSON.parse(text.slice(text.indexOf('{'),text.lastIndexOf('}')+1));
-}
-
 async function fromFile(e){
   const file=e.target.files[0];e.target.value='';if(!file)return;
   const fromLibrary=e.target.id==='library',m=meter;
   let blob;try{blob=await shrink(file)}catch{alert('That image could not be opened.');return}
   const ts=fromLibrary&&file.lastModified<Date.now()?file.lastModified:Date.now();
-  openEntry({meter:m,ts,photo:blob},true);
-  const mine=job;
-  if(!pref('key','')){$('status').textContent='Add an API key in Settings to read photos. For now, type the reading.';return}
-  $('status').textContent='Reading the meter…';
-  try{
-    const r=await readMeter(blob,m);if(mine!==job)return;
-    const v=num(r.reading??'');
-    if(Number.isNaN(v)){$('status').textContent='Could not read it. Type the reading or retake the photo. '+(r.note||'');return}
-    if(!$('value').value){$('value').value=String(r.reading).replace(/\s/g,'');check()}
-    $('status').textContent='Check this against the photo before saving. Confidence: '+r.confidence+'. '+(r.note||'');
-  }catch(err){if(mine===job)$('status').textContent='Could not read the photo ('+(err.message||'no connection')+'). Type the reading.'}
+  openEntry({meter:m,ts,photo:blob});
+  $('status').textContent='Type the reading shown in the photo.';
 }
 
 /* entry dialog, used for new and saved readings */
-function openEntry(r,isNew){
-  job++;draft={...r};
-  if(draft.url)delete draft.url;
+function openEntry(r){
+  draft={...r};
   $('entryTitle').textContent=(r.id?'Edit ':'New ')+(r.meter==='elec'?'electricity':'water')+' reading';
   const img=$('photo');if(img.src)URL.revokeObjectURL(img.src);
   if(r.photo){img.src=URL.createObjectURL(r.photo);img.hidden=false}else{img.removeAttribute('src');img.hidden=true}
@@ -272,7 +242,6 @@ $('save').onclick=async()=>{
   $('entry').close();await load();
 };
 $('cancel').onclick=()=>$('entry').close();
-$('entry').onclose=()=>job++;
 $('del').onclick=async()=>{if(!confirm('Delete this reading and its photo?'))return;await tx('readwrite',s=>s.delete(draft.id));$('entry').close();await load()};
 
 /* share or download a file */
@@ -312,14 +281,13 @@ $('meters').onclick=e=>{if(e.target.dataset.meter){meter=e.target.dataset.meter;
 $('views').onclick=e=>{if(e.target.dataset.view){view=e.target.dataset.view;setPref('view',view);render()}};
 $('camera').onchange=$('library').onchange=fromFile;
 $('manual').onclick=()=>openEntry({meter,ts:Date.now()});
-$('openSettings').onclick=()=>{$('mode').value=pref('mode','up');$('key').value=pref('key','');$('model').value=pref('model','claude-sonnet-5-6');$('setMsg').textContent='';$('settings').showModal()};
+$('openSettings').onclick=()=>{$('mode').value=pref('mode','up');$('setMsg').textContent='';$('settings').showModal()};
 $('closeSettings').onclick=()=>$('settings').close();
 $('settings').onclose=render;
 $('mode').onchange=e=>setPref('mode',e.target.value);
-$('model').onchange=e=>setPref('model',e.target.value);
-$('key').oninput=e=>setPref('key',e.target.value.trim());
 
 async function load(){all=await tx('readonly',s=>s.getAll());render()}
+localStorage.removeItem('meterlog.key');localStorage.removeItem('meterlog.model');
 load();
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
 </script>
