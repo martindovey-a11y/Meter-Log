@@ -142,7 +142,7 @@ function moving(s){
   const at=t=>{let i=1;while(i<s.length-1&&s[i].ts<t)i++;
     const a=s[i-1],b=s[i],k=b.ts===a.ts?1:(t-a.ts)/(b.ts-a.ts);
     return{v:total[i-1]+(total[i]-total[i-1])*k,i}};
-  const first=s[0].ts+N*D,last=s[s.length-1].ts;
+  const last=s[s.length-1].ts,first=Math.max(s[0].ts+N*D,last-365*D); /* show one year, up to the latest reading */
   if(last<first)return out;
   for(let t=last;t>=first;t-=D){
     const end=at(t),start=at(t-N*D);
