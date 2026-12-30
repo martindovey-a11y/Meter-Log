@@ -12,7 +12,8 @@
 <style>
 :root{--bg:#f4f4f1;--card:#fcfcfb;--ink:#0b0b0b;--muted:#6b6a66;--line:#e1e0d9;--accent:#c2501f;--series:#eb6834;--bad:#b3261e}
 :root.water{--accent:#1f66b8;--series:#2a78d6}
-@media(prefers-color-scheme:dark){:root{--bg:#111110;--card:#1a1a19;--ink:#fff;--muted:#a5a49c;--line:#33322f;--accent:#b84d22;--series:#d95926;--bad:#f2766d}:root.water{--accent:#2a6fc0;--series:#3987e5}}
+:root.gas{--accent:#137a55;--series:#1baf7a}
+@media(prefers-color-scheme:dark){:root{--bg:#111110;--card:#1a1a19;--ink:#fff;--muted:#a5a49c;--line:#33322f;--accent:#b84d22;--series:#d95926;--bad:#f2766d}:root.water{--accent:#2a6fc0;--series:#3987e5}:root.gas{--accent:#167f5a;--series:#199e70}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,system-ui,sans-serif;padding:env(safe-area-inset-top) 14px calc(30px + env(safe-area-inset-bottom));max-width:560px;margin:auto}
@@ -51,10 +52,12 @@ dialog img{width:100%;max-height:38vh;object-fit:contain;border-radius:10px;back
 <header><h1>Meter Log</h1><button id="openSettings">Settings</button></header>
 
 <div class="seg" id="meters">
-  <button data-meter="elec">Electricity</button><button data-meter="water">Water</button>
+  <button data-meter="elec">Electricity</button><button data-meter="water">Water</button><button data-meter="gas">Gas</button>
 </div>
 
-<div class="actions">
+<div class="actions" id="gasActions" hidden><button class="primary" id="changeGas" style="font-size:17px">I changed the cylinder</button></div>
+
+<div class="actions" id="meterActions">
   <label class="btn primary" for="camera" style="margin:0;color:#fff;font-size:17px">Photograph meter</label>
   <div><label class="btn" for="library" style="margin:0;color:var(--ink);font-size:16px">From photos</label><button id="manual">Type it in</button></div>
   <input type="file" id="camera" accept="image/*" capture="environment" hidden>
@@ -63,17 +66,18 @@ dialog img{width:100%;max-height:38vh;object-fit:contain;border-radius:10px;back
 
 <div class="card stats">
   <div><small id="latestLabel">Latest reading</small><b id="latest">–</b><small id="latestDate"></small></div>
-  <div><small>Average use per day</small><b id="avg">–</b><small id="avgNote"></small></div>
+  <div><small id="avgLabel">Average use per day</small><b id="avg">–</b><small id="avgNote"></small></div>
 </div>
 
 <div class="card">
+  <b id="gasTitle" hidden style="display:block;margin-bottom:8px">Days per cylinder</b>
   <div class="seg" id="views"><button data-view="avg30">30-day average</button><button data-view="daily">Use per day</button></div>
   <div id="chart"></div>
   <div id="tip" class="muted"></div>
 </div>
 
 <div class="card">
-  <table><thead><tr><th>Date</th><th id="thReading">Reading</th><th>Used</th></tr></thead><tbody id="rows"></tbody></table>
+  <table><thead><tr><th>Date</th><th id="thReading">Reading</th><th id="thUsed">Used</th></tr></thead><tbody id="rows"></tbody></table>
   <p class="muted" id="empty">No readings yet. Photograph your meter to start.</p>
 </div>
 
@@ -83,7 +87,7 @@ dialog img{width:100%;max-height:38vh;object-fit:contain;border-radius:10px;back
   <p id="status" class="muted" role="status"></p>
   <label for="value" id="valueLabel">Reading</label>
   <input id="value" inputmode="decimal" autocomplete="off">
-  <label for="when">Date and time</label>
+  <label for="when" id="whenLabel">Date and time</label>
   <input id="when" type="datetime-local">
   <p id="warn" class="bad"></p>
   <div class="row"><button id="cancel">Cancel</button><button class="primary" id="save">Save</button></div>
@@ -147,11 +151,69 @@ function moving(s){
   return out.reverse();
 }
 
+/* gas: each record is a cylinder change; a cylinder covers the days until the next change */
+const midnight=t=>new Date(t).setHours(0,0,0,0);
+const daysBetween=(a,b)=>Math.round((midnight(b)-midnight(a))/864e5);
+const plural=n=>n+(n===1?' day':' days');
+function cylinders(){
+  return all.filter(r=>r.meter==='gas').sort((a,b)=>a.ts-b.ts).map((r,i,a)=>{
+    const next=a[i+1];
+    return{...r,end:next?next.ts:null,days:daysBetween(r.ts,next?next.ts:Math.max(Date.now(),r.ts))};
+  });
+}
+
+function renderGas(){
+  const c=cylinders(),current=c[c.length-1],done=c.filter(r=>r.end!==null);
+  $('latestLabel').textContent='Current cylinder';
+  $('latest').textContent=current?plural(current.days):'–';
+  $('latestDate').textContent=current?'since '+day(current.ts,true):'';
+  $('avgLabel').textContent='Average per cylinder';
+  $('avg').textContent=done.length?plural(Math.round(done.reduce((a,r)=>a+r.days,0)/done.length)):'–';
+  $('avgNote').textContent=done.length?'over '+done.length+(done.length===1?' cylinder':' cylinders'):'needs two changes';
+  $('empty').hidden=c.length>0;
+  $('empty').textContent='No cylinder changes yet. Tap the button above when you change one.';
+  $('rows').replaceChildren(...[...c].reverse().map(r=>{
+    const tr=document.createElement('tr');tr.tabIndex=0;
+    for(const text of[day(r.ts,true),r.end===null?r.days+' so far':String(r.days)]){const td=document.createElement('td');td.textContent=text;tr.append(td)}
+    tr.onclick=()=>openEntry(r);tr.onkeydown=e=>{if(e.key==='Enter')openEntry(r)};
+    return tr}));
+  gasChart(done);
+}
+
+function gasChart(done){
+  const box=$('chart');$('tip').textContent='';
+  if(!done.length){box.innerHTML='<p class="muted">The chart appears once you have logged two changes.</p>';return}
+  const pts=done.slice(-24),W=340,H=200,L=36,R=10,T=10,B=24,hi=Math.max(1,...pts.map(p=>p.days));
+  const slot=(W-L-R)/pts.length,bw=Math.max(2,Math.min(24,slot-2));
+  const x=i=>L+slot*(i+.5),y=v=>T+(1-v/hi)*(H-T-B);
+  let g='';
+  for(const v of new Set([0,Math.round(hi/2),hi]))g+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L-6}" y="${y(v)+4}" text-anchor="end">${v}</text>`;
+  pts.forEach((p,i)=>{const cx=x(i),h=H-B-y(p.days),r=Math.min(4,h,bw/2);
+    g+=`<path fill="var(--series)" d="M${cx-bw/2} ${H-B}v${-(h-r)}q0 ${-r} ${r} ${-r}h${bw-2*r}q${r} 0 ${r} ${r}v${h-r}z"/>`});
+  g+=`<text x="${L}" y="${H-6}">${day(pts[0].ts,true)}</text>`;
+  if(pts.length>1)g+=`<text x="${W-R}" y="${H-6}" text-anchor="end">${day(pts[pts.length-1].ts,true)}</text>`;
+  box.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Days per cylinder chart">${g}</svg>`;
+  const svg=box.firstChild,show=e=>{
+    const r=svg.getBoundingClientRect(),px=(e.clientX-r.left)/r.width*W;
+    const p=pts[Math.max(0,Math.min(pts.length-1,Math.floor((px-L)/slot)))];
+    $('tip').textContent=day(p.ts,true)+' to '+day(p.end,true)+': '+plural(p.days)};
+  svg.onpointerdown=svg.onpointermove=show;
+}
+
 function render(){
   if(view!=='daily')view='avg30';
+  const gas=meter==='gas';
   document.documentElement.classList.toggle('water',meter==='water');
+  document.documentElement.classList.toggle('gas',gas);
+  $('gasActions').hidden=$('gasTitle').hidden=!gas;
+  $('meterActions').hidden=$('views').hidden=$('thUsed').hidden=gas;
+  $('thReading').textContent='Days covered';
+  document.querySelector('th').textContent=gas?'Changed':'Date';
   for(const b of $('meters').children)b.setAttribute('aria-pressed',b.dataset.meter===meter);
   for(const b of $('views').children)b.setAttribute('aria-pressed',b.dataset.view===view);
+  if(gas){renderGas();return}
+  $('latestLabel').textContent='Latest reading';$('avgLabel').textContent='Average use per day';
+  $('empty').textContent='No readings yet. Photograph your meter to start.';
   const s=series(meter),last=s[s.length-1],u=unit(meter);
   $('thReading').textContent='Reading ('+u+')';
   $('latest').textContent=last?fmt(last.value):'–';
@@ -224,15 +286,20 @@ async function fromFile(e){
 /* entry dialog, used for new and saved readings */
 function openEntry(r){
   draft={...r};
-  $('entryTitle').textContent=(r.id?'Edit ':'New ')+(r.meter==='elec'?'electricity':'water')+' reading';
+  const gas=r.meter==='gas';
+  $('entryTitle').textContent=gas?(r.id?'Edit cylinder change':'Cylinder change'):(r.id?'Edit ':'New ')+(r.meter==='elec'?'electricity':'water')+' reading';
+  $('value').hidden=$('valueLabel').hidden=gas;
+  $('whenLabel').textContent=gas?'Date changed':'Date and time';
+  $('when').type=gas?'date':'datetime-local';
   const img=$('photo');if(img.src)URL.revokeObjectURL(img.src);
   if(r.photo){img.src=URL.createObjectURL(r.photo);img.hidden=false}else{img.removeAttribute('src');img.hidden=true}
   $('valueLabel').textContent='Reading ('+unit(r.meter)+')';
-  $('value').value=r.value??'';$('when').value=localISO(r.ts);
+  $('value').value=r.value??'';$('when').value=localISO(r.ts).slice(0,gas?10:16);
   $('status').textContent='';$('existing').hidden=!r.id;$('sharePhoto').hidden=!r.photo;
   $('save').disabled=false;check();$('entry').showModal();
 }
 function check(){
+  if(draft.meter==='gas'){$('warn').textContent='';return}
   const v=num($('value').value),ts=new Date($('when').value).getTime();
   const p=series(draft.meter).filter(r=>r.id!==draft.id&&r.ts<ts).pop();
   let w='';
@@ -242,8 +309,8 @@ function check(){
 ['value','when'].forEach(i=>$(i).addEventListener('input',check));
 
 $('save').onclick=async()=>{
-  const v=num($('value').value),ts=new Date($('when').value).getTime();
-  if(Number.isNaN(v)||Number.isNaN(ts)){$('warn').textContent='Enter the reading (digits only) and a date.';return}
+  const gas=draft.meter==='gas',v=gas?0:num($('value').value),w=$('when').value,ts=new Date(gas&&w?w+'T12:00':w).getTime();
+  if(Number.isNaN(v)||Number.isNaN(ts)){$('warn').textContent=gas?'Enter the date.':'Enter the reading (digits only) and a date.';return}
   $('save').disabled=true;
   const rec={id:draft.id||Date.now().toString(36)+Math.random().toString(36).slice(2,8),meter:draft.meter,ts,value:v,photo:draft.photo||null};
   try{await tx('readwrite',s=>s.put(rec))}catch{$('warn').textContent='Could not save. The phone may be out of space.';$('save').disabled=false;return}
@@ -251,7 +318,7 @@ $('save').onclick=async()=>{
   $('entry').close();await load();
 };
 $('cancel').onclick=()=>$('entry').close();
-$('del').onclick=async()=>{if(!confirm('Delete this reading and its photo?'))return;await tx('readwrite',s=>s.delete(draft.id));$('entry').close();await load()};
+$('del').onclick=async()=>{if(!confirm(draft.meter==='gas'?'Delete this cylinder change?':'Delete this reading and its photo?'))return;await tx('readwrite',s=>s.delete(draft.id));$('entry').close();await load()};
 
 /* share or download a file */
 async function give(name,type,text){
@@ -263,6 +330,7 @@ $('sharePhoto').onclick=()=>give('meter-'+draft.meter+'-'+localISO(draft.ts).sli
 $('csv').onclick=()=>{
   const lines=['meter,date,reading,unit,used'];
   for(const m of['elec','water'])for(const r of series(m))lines.push([m==='elec'?'electricity':'water',localISO(r.ts).replace('T',' '),r.value,unit(m),r.used??''].join(','));
+  for(const r of cylinders())lines.push(['gas',localISO(r.ts).slice(0,10),'','days',r.end===null?'':r.days].join(','));
   give('meter-readings.csv','text/csv',lines.join('\n'));
 };
 $('backup').onclick=async()=>{
@@ -279,7 +347,7 @@ $('restore').onchange=async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return;
   try{
     const d=JSON.parse(await f.text());if(d.app!=='meterlog')throw 0;
-    const recs=d.readings.map(r=>{if(!r.id||!['elec','water'].includes(r.meter)||!Number.isFinite(r.ts)||!Number.isFinite(r.value))throw 0;
+    const recs=d.readings.map(r=>{if(!r.id||!['elec','water','gas'].includes(r.meter)||!Number.isFinite(r.ts)||!Number.isFinite(r.value))throw 0;
       return{id:String(r.id),meter:r.meter,ts:r.ts,value:r.value,photo:r.photo?fromDataURL(r.photo):null}});
     await tx('readwrite',s=>{recs.forEach(r=>s.put(r))});await load();
     $('setMsg').textContent='Restored '+recs.length+' readings.';
@@ -289,6 +357,7 @@ $('restore').onchange=async e=>{
 $('meters').onclick=e=>{if(e.target.dataset.meter){meter=e.target.dataset.meter;setPref('meter',meter);render()}};
 $('views').onclick=e=>{if(e.target.dataset.view){view=e.target.dataset.view;setPref('view',view);render()}};
 $('camera').onchange=$('library').onchange=fromFile;
+$('changeGas').onclick=()=>openEntry({meter:'gas',ts:Date.now()});
 $('manual').onclick=()=>openEntry({meter,ts:Date.now()});
 $('openSettings').onclick=()=>{$('setMsg').textContent='';$('settings').showModal()};
 $('closeSettings').onclick=()=>$('settings').close();
